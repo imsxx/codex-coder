@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="14" y1="14" x2="114" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="14" y1="14" x2="114" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+    <linearGradient id="boltGrad" x1="94" y1="8" x2="118" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Terminal Buddy Body (with ~10% outer margin) -->
+  <rect x="14" y="16" width="100" height="98" rx="22" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="4"/>
+
+  <!-- Top Bar Divider -->
+  <path d="M16 38H112" stroke="#334155" stroke-width="2.5"/>
+
+  <!-- Cute Traffic-Light Dots -->
+  <circle cx="30" cy="27" r="3.6" fill="#FB7185"/>
+  <circle cx="42" cy="27" r="3.6" fill="#FBBF24"/>
+  <circle cx="54" cy="27" r="3.6" fill="#34D399"/>
+
+  <!-- Playful Expressive Code Face: >  < -->
+  <!-- Left Eye: > -->
+  <path d="M35 55L50 64L35 73" stroke="#38BDF8" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Right Eye: < -->
+  <path d="M93 55L78 64L93 73" stroke="#C084FC" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Cheeky Blush Dots -->
+  <circle cx="32" cy="79" r="3" fill="#F472B6" fill-opacity="0.55"/>
+  <circle cx="96" cy="79" r="3" fill="#F472B6" fill-opacity="0.55"/>
+
+  <!-- Happy Terminal Smile + Blinking Cursor -->
+  <path d="M51 85C56 91 66 91 71 85" stroke="#34D399" stroke-width="5.5" stroke-linecap="round"/>
+  <rect x="78" y="81" width="9" height="11" rx="2.5" fill="#34D399"/>
+
+  <!-- Fast Async Lightning Bolt Badge -->
+  <path d="M104 10L90 30H101L96 46L114 24H103L104 10Z" fill="url(#boltGrad)" stroke="#0F172A" stroke-width="3" stroke-linejoin="round"/>
+</svg>

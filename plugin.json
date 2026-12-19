@@ -1,0 +1,19 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "codex-coder",
+  "displayName": "Codex Coder",
+  "version": "1.2.0",
+  "description": "通过轻量零轮询 PowerShell 7 包装脚本，将新建源码模块、跨文件重构与单测编写自动路由至本地 Codex CLI 后台执行，并由 Antigravity 负责架构规划、文档写作与 P0/P1/P2 对抗式代码审计。",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "imsxx",
+    "url": "https://github.com/imsxx"
+  },
+  "homepage": "https://github.com/imsxx/codex-coder",
+  "repository": "https://github.com/imsxx/codex-coder",
+  "suggestedPrompts": [
+    "规划并实现一个新功能模块，自动委派给本地 Codex CLI 编写代码与单测，并由你做严格审计",
+    "对当前项目的某个模块进行跨文件重构，委派给 Codex 执行并验证测试通过",
+    "先让 Codex 写出可运行的示例项目并跑通测试，再由你撰写配套技术解析文章"
+  ]
+}

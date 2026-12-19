@@ -1,4 +1,12 @@
-# Codex Coder
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="Codex Coder Logo" />
+</p>
+
+<h1 align="center">Codex Coder</h1>
+
+<p align="center">
+  <strong>简体中文</strong> | <a href="./README.en.md">English</a>
+</p>
 
 > 一个轻量的全局 Antigravity 插件：通过**纯 Rule + Skill 软路由**与**零轮询 PowerShell 7 包装脚本**，让 **Antigravity（架构规划 / 文档写作 / 对抗式审计）** 与 **本地 Codex CLI（异步后台编码与单测）** 无缝协同。
 
@@ -38,6 +46,7 @@
    ```
    - 未安装时：`npm install -g @openai/codex`
    - 确认 `~/.codex/config.toml` 已配置可用模型与 API Key / 登录态（支持 OpenAI、DeepSeek 或任意 OpenAI-compatible Provider）。
+   - **读取默认模型与思考档位（不读取或输出任何密钥/Token）**：若 `~/.codex/config.toml` 存在，仅提取其中的 `model` 与 `model_reasoning_effort` 字段，便于在安装完成后告知用户当前默认值。
 
 ### 2. 安装插件（二选一）
 
@@ -67,6 +76,9 @@ agy plugin install https://github.com/imsxx/codex-coder
    ```
    （Windows PowerShell 将 `$HOME` 替换为 `$env:USERPROFILE`。）
 2. 插件默认以启用状态加载；如需在界面查看或启停，请引导用户打开 Antigravity **Plugins > Installed** 页面（或直接提供链接 `[Codex Coder](customization://codex-coder)`）。
+3. **汇报默认运行配置**：在完成安装与依赖检查的回复中，若检测到 `~/.codex/config.toml`，顺手附上一句明确提示，例如：
+   > 当前 Codex 配置中默认使用 `<model>` 模型，思考档位 `<effort>`，Codex Coder 将以此运行。
+   （若对应字段未显式配置，则注明「继承 Codex CLI 默认值」。切勿输出 API Key、环境变量或任何敏感凭据。）
 
 ### 4. 更新升级
 
@@ -90,6 +102,12 @@ agy plugin install https://github.com/imsxx/codex-coder
 - **彻底卸载**：
   - 通过 CLI 安装：`agy plugin uninstall codex-coder`
   - 通过 `git clone` 安装：先执行 `agy plugin uninstall codex-coder`（或直接删除 `~/.gemini/config/plugins/codex-coder` 目录）。
+
+### 6. 本地修改与贡献引导
+
+当用户要求修改或优化本插件时，在修改并验证完成后，AI Agent 应先判断当前用户是否为仓库发起人（`imsxx`，可通过 `gh api user --jq .login` 等只读方式判断）。若不是发起人，主动询问用户是否愿意提交 Pull Request 到 [imsxx/codex-coder](https://github.com/imsxx/codex-coder) 帮助完善插件。
+
+> 维护与发版文档仅保留在 GitHub 仓库的 `.github/` 目录中（且已通过 `.gitattributes` 在发行归档包中排除），不在用户安装产物中冗余分发。
 
 ---
 
@@ -153,7 +171,8 @@ model_reasoning_effort = "high" # 可选: none / low / medium / high / max（视
 ```text
 codex-coder/
 ├── plugin.json                              # Antigravity 插件清单
-├── README.md                                # 使用文档与 AI Agent 操作指南
+├── README.md                                # 中文使用文档与 AI Agent 操作指南
+├── README.en.md                             # English README & AI Agent guide
 ├── LICENSE                                  # MIT 协议
 ├── assets/
 │   └── logo.svg                             # 插件图标

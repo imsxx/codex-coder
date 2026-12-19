@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate plugin manifest, files, version and script syntax
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $requiredFiles = @(
+            'plugin.json',
+            'README.md',
+            'LICENSE',
+            'assets/logo.svg',
+            'rules/AGENTS.md',
+            'skills/codex-coder/SKILL.md',
+            'skills/codex-coder/scripts/run_codex.ps1'
+          )
+          foreach ($f in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
+              throw "Missing required plugin file: $f"
+            }
+          }
+
+          $manifest = Get-Content -LiteralPath 'plugin.json' -Raw | ConvertFrom-Json
+          if ([string]::IsNullOrWhiteSpace($manifest.version)) {
+            throw 'plugin.json is missing a version field.'
+          }
+
+          if ('${{ github.event_name }}' -eq 'push') {
+            $tag = '${{ github.ref_name }}'
+            $expected = $tag -replace '^v', ''
+            if ($manifest.version -ne $expected) {
+              throw "Version mismatch: tag=$tag (expected $expected) but plugin.json version=$($manifest.version)"
+            }
+          }
+
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path -LiteralPath 'skills/codex-coder/scripts/run_codex.ps1').Path,
+            [ref]$null,
+            [ref]$parseErrors
+          )
+          if ($parseErrors -and $parseErrors.Count -gt 0) {
+            throw ("PowerShell syntax errors in run_codex.ps1:`n" + ($parseErrors | Out-String))
+          }
+
+          "VERSION=$($manifest.version)" >> $env:GITHUB_ENV
+          Write-Host "Validation passed for codex-coder v$($manifest.version)"
+
+      - name: Package clean release archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "v$env:VERSION"
+          $zipName = "codex-coder-$tag.zip"
+          $staging = Join-Path $env:RUNNER_TEMP "codex-coder-staging"
+          $pkgDir = Join-Path $staging "codex-coder"
+          New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
+
+          $exclude = @('.git', '.github', '.gitattributes', '.gitignore', '_tmp')
+          Get-ChildItem -LiteralPath . -Force | Where-Object {
+            $exclude -notcontains $_.Name -and $_.Extension -ne '.log'
+          } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $pkgDir -Recurse -Force
+          }
+
+          Compress-Archive -Path $pkgDir -DestinationPath $zipName -Force
+          "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          Write-Host "Packaged $zipName"
+
+      - name: Create or update GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ZIP_NAME" --clobber
+          else
+            cat > release_notes.md <<EOF
+          ## 中文说明
+          Codex Coder $RELEASE_TAG 已发布，纯净发行包见下方附件。详情请查看仓库 [README.md](https://github.com/${{ github.repository }}/blob/$RELEASE_TAG/README.md)。
+
+          ## English Notes
+          Codex Coder $RELEASE_TAG is now available. Download the clean plugin archive attached below. See [README.en.md](https://github.com/${{ github.repository }}/blob/$RELEASE_TAG/README.en.md) for details.
+          EOF
+            gh release create "$RELEASE_TAG" "$ZIP_NAME" --notes-file release_notes.md --generate-notes --title "Codex Coder $RELEASE_TAG"
+          fi

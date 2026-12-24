@@ -38,6 +38,147 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8NoBom
 $OutputEncoding = $utf8NoBom
 
+function Resolve-CodexInvocation {
+    param([System.Management.Automation.CommandInfo]$CommandInfo)
+
+    $source = $CommandInfo.Source
+    if ($IsWindows -and -not [string]::IsNullOrWhiteSpace($source)) {
+        $ext = [System.IO.Path]::GetExtension($source).ToLowerInvariant()
+        if ($ext -in @(".ps1", ".cmd", ".bat")) {
+            $baseDir = Split-Path -Path $source -Parent
+            $jsEntry = Join-Path $baseDir "node_modules\@openai\codex\bin\codex.js"
+            if (Test-Path -LiteralPath $jsEntry -PathType Leaf) {
+                $localNode = Join-Path $baseDir "node.exe"
+                $nodeExe = if (Test-Path -LiteralPath $localNode -PathType Leaf) {
+                    $localNode
+                } else {
+                    (Get-Command node.exe -ErrorAction SilentlyContinue)?.Source
+                }
+                if (-not [string]::IsNullOrWhiteSpace($nodeExe)) {
+                    return @{
+                        FileName   = $nodeExe
+                        PrefixArgs = @($jsEntry)
+                    }
+                }
+            }
+            if ($ext -eq ".ps1") {
+                $pwshExe = (Get-Process -Id $PID).Path
+                return @{
+                    FileName   = $pwshExe
+                    PrefixArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $source)
+                }
+            }
+            return @{
+                FileName   = "cmd.exe"
+                PrefixArgs = @("/d", "/c", $source)
+            }
+        }
+    }
+
+    return @{
+        FileName   = $source
+        PrefixArgs = @()
+    }
+}
+
+function Invoke-HiddenProcess {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FileName,
+
+        [string[]]$Arguments = @(),
+
+        [Parameter(Mandatory = $true)]
+        [string]$WorkingDirectory,
+
+        [string]$StdinText = $null,
+        [string]$StdoutPath = $null,
+        [string]$StderrPath = $null,
+        [switch]$MergeStderrToStdout
+    )
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $FileName
+    $psi.WorkingDirectory = $WorkingDirectory
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = ($null -ne $StdinText)
+    foreach ($arg in $Arguments) {
+        [void]$psi.ArgumentList.Add([string]$arg)
+    }
+
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
+
+    $stdoutStream = $null
+    $stderrStream = $null
+    $stdoutMem = $null
+    $stderrMem = $null
+    try {
+        if (-not $proc.Start()) {
+            throw "Failed to start process: $FileName"
+        }
+
+        if ($null -ne $StdinText) {
+            $stdinWriter = [System.IO.StreamWriter]::new($proc.StandardInput.BaseStream, $utf8NoBom, 4096, $false)
+            try {
+                $stdinWriter.Write($StdinText)
+                $stdinWriter.Flush()
+            } finally {
+                $stdinWriter.Dispose()
+            }
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($StdoutPath)) {
+            $stdoutStream = [System.IO.File]::Open($StdoutPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+            $stdoutTask = $proc.StandardOutput.BaseStream.CopyToAsync($stdoutStream)
+        } else {
+            $stdoutMem = [System.IO.MemoryStream]::new()
+            $stdoutTask = $proc.StandardOutput.BaseStream.CopyToAsync($stdoutMem)
+        }
+
+        if ($MergeStderrToStdout) {
+            $stderrMem = [System.IO.MemoryStream]::new()
+            $stderrTask = $proc.StandardError.BaseStream.CopyToAsync($stderrMem)
+        } elseif (-not [string]::IsNullOrWhiteSpace($StderrPath)) {
+            $stderrStream = [System.IO.File]::Open($StderrPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+            $stderrTask = $proc.StandardError.BaseStream.CopyToAsync($stderrStream)
+        } else {
+            $stderrMem = [System.IO.MemoryStream]::new()
+            $stderrTask = $proc.StandardError.BaseStream.CopyToAsync($stderrMem)
+        }
+
+        $proc.WaitForExit()
+        [System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask))
+
+        if ($MergeStderrToStdout -and $null -ne $stderrMem -and $stderrMem.Length -gt 0) {
+            $stderrBytes = $stderrMem.ToArray()
+            if ($null -ne $stdoutStream) {
+                $stdoutStream.Write($stderrBytes, 0, $stderrBytes.Length)
+                $stdoutStream.Flush()
+            } elseif ($null -ne $stdoutMem) {
+                $stdoutMem.Write($stderrBytes, 0, $stderrBytes.Length)
+            }
+        }
+
+        $stdoutText = if ($null -ne $stdoutMem) { $utf8NoBom.GetString($stdoutMem.ToArray()) } else { "" }
+        $stderrText = if ($null -ne $stderrMem) { $utf8NoBom.GetString($stderrMem.ToArray()) } else { "" }
+        return @{
+            ExitCode = $proc.ExitCode
+            Stdout   = $stdoutText
+            Stderr   = $stderrText
+        }
+    } finally {
+        if ($null -ne $stdoutStream) { $stdoutStream.Dispose() }
+        if ($null -ne $stderrStream) { $stderrStream.Dispose() }
+        if ($null -ne $stdoutMem) { $stdoutMem.Dispose() }
+        if ($null -ne $stderrMem) { $stderrMem.Dispose() }
+        $proc.Dispose()
+    }
+}
+
 function Get-TailLines {
     param(
         [string]$Path,
@@ -195,16 +336,12 @@ if ($UseWorktree) {
         Write-Error "-UseWorktree requires 'git' in PATH." -ErrorAction Continue
         exit 2
     }
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $topOutput = (& git -C $resolvedWorkDir rev-parse --show-toplevel 2>$null)
-    $topExit = $LASTEXITCODE
-    $ErrorActionPreference = $prevEap
-    if ($topExit -ne 0 -or [string]::IsNullOrWhiteSpace(($topOutput -join "").Trim())) {
+    $topRes = Invoke-HiddenProcess -FileName $gitExe.Source -Arguments @("-C", $resolvedWorkDir, "rev-parse", "--show-toplevel") -WorkingDirectory $resolvedWorkDir
+    if ($topRes.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($topRes.Stdout.Trim())) {
         Write-Error "-UseWorktree requires WorkDir to be inside a git repository: $resolvedWorkDir" -ErrorAction Continue
         exit 2
     }
-    $repoTop = (Resolve-Path -LiteralPath ($topOutput -join "`n").Trim()).Path
+    $repoTop = (Resolve-Path -LiteralPath $topRes.Stdout.Trim()).Path
     $subPath = [System.IO.Path]::GetRelativePath($repoTop, $resolvedWorkDir)
     if ($subPath -eq ".") {
         $subPath = ""
@@ -212,13 +349,9 @@ if ($UseWorktree) {
     $worktreeRoot = Join-Path $env:TEMP "codex-coder-worktrees"
     New-Item -ItemType Directory -Path $worktreeRoot -Force | Out-Null
     $worktreePath = Join-Path $worktreeRoot $runId
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $wtOutput = (& git -C $repoTop worktree add --detach $worktreePath HEAD 2>&1)
-    $wtExit = $LASTEXITCODE
-    $ErrorActionPreference = $prevEap
-    if ($wtExit -ne 0 -or -not (Test-Path -LiteralPath $worktreePath -PathType Container)) {
-        Write-Error ("Failed to create isolated git worktree at {0}: {1}" -f $worktreePath, ($wtOutput -join "`n")) -ErrorAction Continue
+    $wtRes = Invoke-HiddenProcess -FileName $gitExe.Source -Arguments @("-C", $repoTop, "worktree", "add", "--detach", $worktreePath, "HEAD") -WorkingDirectory $repoTop -MergeStderrToStdout
+    if ($wtRes.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $worktreePath -PathType Container)) {
+        Write-Error ("Failed to create isolated git worktree at {0}: {1}" -f $worktreePath, $wtRes.Stdout.Trim()) -ErrorAction Continue
         exit 2
     }
     $executionWorkDir = if ([string]::IsNullOrWhiteSpace($subPath)) { $worktreePath } else { Join-Path $worktreePath $subPath }
@@ -295,19 +428,30 @@ $gitSummaryLines = @()
 $verifyRan = $false
 $verifyExitCode = $null
 $verifyTail = @()
+$codexInvoke = Resolve-CodexInvocation -CommandInfo $codexCmd
+$pwshExe = (Get-Process -Id $PID).Path
 
 Push-Location -LiteralPath $executionWorkDir
 try {
-    $promptText | & codex @codexArgs 1> $eventsPath 2> $stderrPath
-    $codexExitCode = $LASTEXITCODE
+    $allCodexArgs = @($codexInvoke.PrefixArgs) + @($codexArgs.ToArray())
+    $codexRes = Invoke-HiddenProcess `
+        -FileName $codexInvoke.FileName `
+        -Arguments $allCodexArgs `
+        -WorkingDirectory $executionWorkDir `
+        -StdinText $promptText `
+        -StdoutPath $eventsPath `
+        -StderrPath $stderrPath
+    $codexExitCode = $codexRes.ExitCode
 
     # Collect Git status and diff summary without printing file contents
     $gitCmd = Get-Command git -ErrorAction SilentlyContinue
     if ($null -ne $gitCmd) {
-        $inRepo = (& git rev-parse --is-inside-work-tree 2>$null)
-        if ($LASTEXITCODE -eq 0 -and "$inRepo".Trim() -eq "true") {
-            $statusLines = @(& git status --short 2>$null)
-            $diffStatLines = @(& git diff --stat 2>$null)
+        $inRepoRes = Invoke-HiddenProcess -FileName $gitCmd.Source -Arguments @("rev-parse", "--is-inside-work-tree") -WorkingDirectory $executionWorkDir
+        if ($inRepoRes.ExitCode -eq 0 -and $inRepoRes.Stdout.Trim() -eq "true") {
+            $statusRes = Invoke-HiddenProcess -FileName $gitCmd.Source -Arguments @("status", "--short") -WorkingDirectory $executionWorkDir
+            $diffRes = Invoke-HiddenProcess -FileName $gitCmd.Source -Arguments @("diff", "--stat") -WorkingDirectory $executionWorkDir
+            $statusLines = @($statusRes.Stdout -split "`r?`n" | Where-Object { $_ -ne "" })
+            $diffStatLines = @($diffRes.Stdout -split "`r?`n" | Where-Object { $_ -ne "" })
             $combined = @()
             if ($statusLines.Count -gt 0) {
                 $combined += $statusLines
@@ -333,8 +477,13 @@ try {
     # Run optional verification command only if Codex succeeded
     if (-not [string]::IsNullOrWhiteSpace($VerifyCmd) -and $codexExitCode -eq 0) {
         $verifyRan = $true
-        & pwsh -NoProfile -Command $VerifyCmd 1> $verifyPath 2>&1
-        $verifyExitCode = $LASTEXITCODE
+        $verifyRes = Invoke-HiddenProcess `
+            -FileName $pwshExe `
+            -Arguments @("-NoProfile", "-Command", $VerifyCmd) `
+            -WorkingDirectory $executionWorkDir `
+            -StdoutPath $verifyPath `
+            -MergeStderrToStdout
+        $verifyExitCode = $verifyRes.ExitCode
         if ($verifyExitCode -ne 0) {
             $verifyTail = Get-TailLines -Path $verifyPath -Count 40
         }

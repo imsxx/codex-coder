@@ -139,9 +139,9 @@ agy plugin install https://github.com/imsxx/codex-coder
   - **P2**：纯命名/风格偏好不打回，直接验收。
   - **熔断机制**：同一根因返工满 2 轮仍未通过，或本地 CLI 异常时自动熔断，由 Antigravity 接管修复。
 
-### 4. 并行多任务与 Git Worktree 隔离
+### 4. 派发前编排决策与弹性高并发
 
-当计划拆出 **2–3 个互相独立、修改文件不重叠** 的子任务时，支持同一回合并行派发：
+派单前，Antigravity 会先按依赖拓扑、文件边界与本机验证开销做一次轻量评估，自动选择**单路串行**、**分波次（Wave：先落地公共契约/接口，再并行铺开独立模块）**或**多路并发（Fan-out）**，**不设固定并发上限**：
 - `-TaskLabel "<标签>"`：标识日志与回执，错峰唤醒不错乱。
 - `-UseWorktree`：同一仓库并行任务自动创建独立临时 Git Worktree（`%TEMP%\codex-coder-worktrees\`），审计通过后再合入主工作区并清理，避免 `git status` 与测试互踩。
 

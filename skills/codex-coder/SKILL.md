@@ -89,18 +89,22 @@ When woken up:
 
 ---
 
-## Step 5: Parallel Multi-Task Dispatch (2–3 Independent Tasks Max)
+## Step 5: Dispatch Orchestration & Adaptive Parallelism
 
-When a plan breaks into **independent** tasks whose target files do **not** overlap:
-1. **Isolation Rules**:
+Before dispatching Codex workers, perform a quick **pre-dispatch triage** to pick the right execution topology and worker count:
+1. **Execution Topology**:
+   - **Single Sequential**: Changes are tightly coupled in the same core path/files, or total scope is small enough that splitting adds more worktree/review overhead than it saves.
+   - **Staged Waves (Sequential → Parallel)**: Shared interfaces, types, or schemas must land first (Wave 1: single worker or direct Antigravity edit); once verified, fan out all independent consumers/modules in Wave 2.
+   - **Parallel Fan-Out**: Sub-tasks have completely disjoint target files and settled interfaces — dispatch all independent tasks together in the same turn.
+2. **Isolation & Adaptive Concurrency (No Hard Cap)**:
    - **Cross-repo parallel** (different repositories): Safe to launch directly with distinct `-WorkDir` and `-TaskLabel`.
    - **Same-repo parallel** (same repository): **MUST** pass `-UseWorktree` on every parallel call and ensure target file sets are completely disjoint.
-   - **Concurrency Cap**: Launch **at most 2–3** workers per batch to avoid upstream rate limits and local test-suite contention.
-2. **Simultaneous Launch (Zero Polling)**:
+   - **Adaptive Sizing**: Do **not** impose an arbitrary numeric cap on parallel workers; size concurrency to the number of genuinely independent sub-tasks worth the per-worker review overhead. Only batch/throttle when local verification would collide (e.g., shared local ports/databases or heavy parallel builds saturating local CPU/memory).
+3. **Simultaneous Launch (Zero Polling)**:
    - Write one self-contained `-PromptFile` per task, each with a unique `-TaskLabel`.
    - Invoke `run_codex.ps1` via `run_command` (`WaitMsBeforeAsync: 500`, never `IsDaemon: true`) in parallel tool calls during the same turn.
    - Output the parallel dispatch status line and end the turn immediately without calling more tools.
-3. **Staggered Wakeups & Incremental Closeout**:
+4. **Staggered Wakeups & Incremental Closeout**:
    - Each background worker wakes Antigravity independently as soon as it finishes.
    - Match the waking report by `TASK_LABEL`, run Step 3 adversarial review (and any verification / merge / `git worktree remove --force "<WORKTREE_PATH>"`) **only for that finished task**.
    - **Do NOT poll still-running sibling tasks**. If sibling tasks are still active, print the staggered status line and end the turn immediately to wait for the next wakeup (or dispatch rework with `-SessionId` + `WORK_DIR` if P0/P1 issues are found).

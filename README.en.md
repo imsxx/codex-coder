@@ -139,9 +139,9 @@ Once enabled, you do not need to mention `codex` in every prompt — Antigravity
   - **P2**: Pure naming/style preferences are accepted without rework.
   - **Circuit breaker**: After 2 failed rework rounds on the same root issue (or if the local CLI is unavailable), Antigravity stops retrying and takes over directly.
 
-### 4. Parallel Dispatch & Git Worktree Isolation
+### 4. Pre-Dispatch Orchestration & Adaptive Parallelism
 
-When a plan splits into **2–3 independent tasks** with disjoint target files, they can be dispatched in parallel:
+Before dispatching, Antigravity evaluates dependency topology, file boundaries, and local verification contention to choose **single sequential**, **staged waves** (land shared contracts/schemas first, then fan out independent modules), or **parallel fan-out**, with **no hardcoded concurrency cap**:
 - `-TaskLabel "<label>"`: Identifies logs and reports cleanly across staggered wakeups.
 - `-UseWorktree`: Creates an isolated detached Git worktree (`%TEMP%\codex-coder-worktrees\`) for same-repo parallel tasks so `git status` and tests never collide.
 

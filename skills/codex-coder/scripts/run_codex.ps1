@@ -26,6 +26,9 @@ param(
     [string]$TaskLabel = "",
     [switch]$UseWorktree,
 
+    [ValidateRange(5, 300)]
+    [int]$CompletionGraceSeconds = 15,
+
     [switch]$BypassSandbox
 )
 
@@ -94,6 +97,8 @@ function Invoke-HiddenProcess {
         [string]$StdinText = $null,
         [string]$StdoutPath = $null,
         [string]$StderrPath = $null,
+        [string]$CompletionMarkerPath = $null,
+        [int]$CompletionGraceSeconds = 0,
         [switch]$MergeStderrToStdout
     )
 
@@ -150,8 +155,50 @@ function Invoke-HiddenProcess {
             $stderrTask = $proc.StandardError.BaseStream.CopyToAsync($stderrMem)
         }
 
-        $proc.WaitForExit()
-        [System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask))
+        $forcedAfterCompletion = $false
+        if (-not [string]::IsNullOrWhiteSpace($CompletionMarkerPath) -and $CompletionGraceSeconds -gt 0) {
+            $markerSeenUtc = $null
+            while (-not $proc.WaitForExit(1000)) {
+                if (Test-Path -LiteralPath $CompletionMarkerPath -PathType Leaf) {
+                    $markerInfo = Get-Item -LiteralPath $CompletionMarkerPath -ErrorAction SilentlyContinue
+                    if ($null -ne $markerInfo -and $markerInfo.Length -gt 0) {
+                        $latestActivityUtc = $markerInfo.LastWriteTimeUtc
+                        if (-not [string]::IsNullOrWhiteSpace($StdoutPath) -and (Test-Path -LiteralPath $StdoutPath -PathType Leaf)) {
+                            $outInfo = Get-Item -LiteralPath $StdoutPath -ErrorAction SilentlyContinue
+                            if ($null -ne $outInfo -and $outInfo.LastWriteTimeUtc -gt $latestActivityUtc) {
+                                $latestActivityUtc = $outInfo.LastWriteTimeUtc
+                            }
+                        }
+                        if ($null -eq $markerSeenUtc) {
+                            $markerSeenUtc = [DateTime]::UtcNow
+                        }
+                        $idleSince = if ($latestActivityUtc -gt $markerSeenUtc) { $latestActivityUtc } else { $markerSeenUtc }
+                        if (([DateTime]::UtcNow - $idleSince).TotalSeconds -ge $CompletionGraceSeconds) {
+                            try {
+                                $proc.Kill($true)
+                            } catch {
+                                try { $proc.Kill() } catch {}
+                            }
+                            [void]$proc.WaitForExit(5000)
+                            $forcedAfterCompletion = $true
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            $proc.WaitForExit()
+        }
+
+        if ($forcedAfterCompletion) {
+            try {
+                [void][System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask), 3000)
+            } catch {
+                # Ignore stream cancellation after forced tree termination
+            }
+        } else {
+            [System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask))
+        }
 
         if ($MergeStderrToStdout -and $null -ne $stderrMem -and $stderrMem.Length -gt 0) {
             $stderrBytes = $stderrMem.ToArray()
@@ -165,10 +212,12 @@ function Invoke-HiddenProcess {
 
         $stdoutText = if ($null -ne $stdoutMem) { $utf8NoBom.GetString($stdoutMem.ToArray()) } else { "" }
         $stderrText = if ($null -ne $stderrMem) { $utf8NoBom.GetString($stderrMem.ToArray()) } else { "" }
+        $finalExitCode = if ($forcedAfterCompletion) { 0 } else { $proc.ExitCode }
         return @{
-            ExitCode = $proc.ExitCode
-            Stdout   = $stdoutText
-            Stderr   = $stderrText
+            ExitCode              = $finalExitCode
+            Stdout                = $stdoutText
+            Stderr                = $stderrText
+            ForcedAfterCompletion = $forcedAfterCompletion
         }
     } finally {
         if ($null -ne $stdoutStream) { $stdoutStream.Dispose() }
@@ -424,6 +473,7 @@ if ($isResume) {
 }
 
 $codexExitCode = 1
+$codexForcedExit = $false
 $gitSummaryLines = @()
 $verifyRan = $false
 $verifyExitCode = $null
@@ -440,8 +490,11 @@ try {
         -WorkingDirectory $executionWorkDir `
         -StdinText $promptText `
         -StdoutPath $eventsPath `
-        -StderrPath $stderrPath
+        -StderrPath $stderrPath `
+        -CompletionMarkerPath $lastMsgPath `
+        -CompletionGraceSeconds $CompletionGraceSeconds
     $codexExitCode = $codexRes.ExitCode
+    $codexForcedExit = [bool]$codexRes.ForcedAfterCompletion
 
     # Collect Git status and diff summary without printing file contents
     $gitCmd = Get-Command git -ErrorAction SilentlyContinue
@@ -519,6 +572,9 @@ Write-Output "=== CODEX RUN REPORT ==="
 Write-Output "STATUS: $statusLabel"
 Write-Output "TASK_LABEL: $taskLabelDisplay"
 Write-Output "CODEX_EXIT_CODE: $codexExitCode"
+if ($codexForcedExit) {
+    Write-Output "WATCHDOG_NOTE: codex process hung after writing last_message.txt; terminated process tree cleanly after ${CompletionGraceSeconds}s grace period"
+}
 Write-Output "SESSION_ID: $extractedSessionId"
 Write-Output "REASONING_EFFORT: $effortLabel"
 Write-Output "WORK_DIR: $executionWorkDir"
